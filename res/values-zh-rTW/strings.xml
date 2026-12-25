@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Icon Changer</string>
+    <string name="description">全系統更換 app 圖示：設定、最近使用、分享選單、桌面。</string>
+    <string name="search">搜尋 app</string>
+    <string name="inactive">模組尚未生效。請在 Vector 啟用 Icon Changer，再強制停止並重開這個 app。</string>
+    <string name="pick">選擇圖片</string>
+    <string name="pack">圖示包：%s</string>
+    <string name="search_icons">搜尋圖示</string>
+    <string name="shape_mask">目前：圖片原樣（點此改用系統形狀）</string>
+    <string name="shape_plain">目前：系統形狀（點此改回圖片原樣）</string>
+    <string name="reset">還原原本圖示</string>
+    <string name="changed">已自訂</string>
+    <string name="failed">無法使用這張圖片：%s</string>
+    <string name="export_icons">匯出設定</string>
+    <string name="import_icons">匯入設定</string>
+    <string name="no_icons">目前沒有自訂圖示</string>
+    <string name="exported">已匯出 %d 個圖示</string>
+    <string name="export_failed">匯出失敗：%s</string>
+    <string name="import_ask">檔案裡有 %1$d 個自訂圖示，目前有 %2$d 個。\n\n合併：同一個 app 以檔案為準，其他保留。\n全部取代：檔案裡沒有的 app 會還原成原本圖示。</string>
+    <string name="import_merge">合併</string>
+    <string name="import_replace">全部取代</string>
+    <string name="imported">已匯入 %d 個圖示</string>
+    <string name="import_failed">匯入失敗：%s</string>
+    <string name="save_failed">無法儲存設定</string>
+    <string name="reset_all">全部重設</string>
+    <string name="reset_ask">這會還原全部 %1$d 個 app 的原本圖示，並刪除所有設定。此動作無法復原，之後可能還要用的話，請先匯出設定。\n\n請輸入大寫 %2$s 以確認。</string>
+    <string name="reset_confirm">確認重設</string>
+    <string name="reset_done">已還原所有圖示</string>
+    <string name="exported_skipped">已匯出 %1$d 個圖示，略過 %2$d 個損壞的：%3$s</string>
+</resources>
