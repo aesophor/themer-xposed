@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Icon Changer</string>
-    <string name="description">Changes app icons system-wide: Settings, recents, share sheet, launcher.</string>
+    <string name="app_name">Themer</string>
+    <string name="description">Changes app icons and the system font.</string>
     <string name="search">Search apps</string>
-    <string name="inactive">Not active. Enable Icon Changer in Vector, then force stop and reopen this app.</string>
+    <string name="inactive">Not active. Enable Themer in Vector, then force stop and reopen this app.</string>
     <string name="pick">Choose image</string>
     <string name="pack">Icon pack: %s</string>
     <string name="search_icons">Search icons</string>
@@ -12,8 +12,8 @@
     <string name="reset">Restore original icon</string>
     <string name="changed">Custom icon</string>
     <string name="failed">Could not use this image: %s</string>
-    <string name="export_icons">Export settings</string>
-    <string name="import_icons">Import settings</string>
+    <string name="export_icons">Export icons</string>
+    <string name="import_icons">Import icons</string>
     <string name="no_icons">There are no custom icons yet</string>
     <string name="exported">Exported %d icons</string>
     <string name="export_failed">Export failed: %s</string>
@@ -24,8 +24,21 @@
     <string name="import_failed">Import failed: %s</string>
     <string name="save_failed">Could not save the settings</string>
     <string name="reset_all">Reset</string>
-    <string name="reset_ask">This restores the original icons of all %1$d apps and deletes your settings. It cannot be undone; export them first if you may want them back.\n\nType %2$s to confirm.</string>
+    <string name="reset_ask">This restores the original icons of all %1$d apps and deletes your icon settings. It cannot be undone; export them first if you may want them back.\n\nType %2$s to confirm.</string>
     <string name="reset_confirm">Reset</string>
     <string name="reset_done">All icons restored</string>
     <string name="exported_skipped">Exported %1$d icons. Left out %2$d damaged ones: %3$s</string>
+    <string name="icons">App icons</string>
+    <string name="icons_summary">Use any image or an icon pack</string>
+    <string name="font">System font</string>
+    <string name="font_stock">Default (Roboto)</string>
+    <string name="font_gsf">Google Sans Flex (Pixel)</string>
+    <string name="font_sample" translatable="false">The quick brown fox 0123456789\n天地玄黃，宇宙洪荒</string>
+    <string name="font_import">Import font…</string>
+    <string name="font_delete">Delete imported font</string>
+    <string name="font_delete_ask">Delete %1$s?</string>
+    <string name="font_delete_confirm">Delete</string>
+    <string name="font_importing">Importing…</string>
+    <string name="font_restart">Restart the phone to apply</string>
+    <string name="font_failed">The font was not applied. In Vector, tick System Framework for this app, then restart the phone.</string>
 </resources>

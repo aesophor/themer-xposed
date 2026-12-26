@@ -27,6 +27,7 @@ import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 
 import de.robv.android.xposed.IXposedHookLoadPackage;
+import de.robv.android.xposed.IXposedHookZygoteInit;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
 import de.robv.android.xposed.callbacks.XC_LoadPackage.LoadPackageParam;
@@ -36,20 +37,25 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage.LoadPackageParam;
  * hooks run in the processes that show icons (the module's scope), not in the apps whose icon is changed.
  *   ApplicationPackageManager.getDrawable: Settings, dialogs. It has its own cache, so it is hooked separately.
  *   ResourcesImpl.loadDrawable: launchers and recents, which open the app's Resources themselves.
+ * The system font is separate: see FontHook.
  * Hook bodies never throw: a crash here would crash-loop SystemUI.
  */
-public final class Hook implements IXposedHookLoadPackage {
+public final class Hook implements IXposedHookZygoteInit, IXposedHookLoadPackage {
   private static final Set<String> logged = ConcurrentHashMap.newKeySet();
   /** LauncherApps objects with callbacks: one per Context, so they are collected as they are used. */
   private static final Set<Object> launcherApps = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
   private static final ThreadLocal<Boolean> busy = new ThreadLocal<>();
   private static boolean installed;
+  private static String modulePath;
+
+  @Override public void initZygote(StartupParam p) { modulePath = p.modulePath; }
 
   @Override public void handleLoadPackage(LoadPackageParam lp) {
     if (lp.packageName.equals(Icon.PKG)) return;
     synchronized (Hook.class) {
       if (installed) return;
       installed = true;
+      if (FontHook.install(lp.classLoader, modulePath)) return;  // system_server: only the font is changed there
       Icons.adaptive = !lp.packageName.equals("ginlemon.flowerfree");
     }
     try {

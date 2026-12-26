@@ -11,7 +11,7 @@ mkdir -p build/stubs build/classes build/dex
 "$BT/aapt2" compile --dir res -o build/res.zip
 "$BT/aapt2" link -I "$JAR" --manifest AndroidManifest.xml -A assets --java build/gen -o build/unsigned.apk build/res.zip
 javac --release 11 -cp "$JAR" -d build/stubs $(find stubs -name '*.java')
-javac --release 11 -cp "$JAR:build/stubs" -d build/classes $(find src build/gen -name '*.java')
+javac --release 11 -cp "build/stubs:$JAR" -d build/classes $(find src build/gen -name '*.java')
 "$BT/d8" --min-api 34 --lib "$JAR" --classpath build/stubs --output build/dex $(find build/classes -name '*.class')
 (cd build/dex && zip -q ../unsigned.apk classes.dex)
 "$BT/zipalign" -f -p 4 build/unsigned.apk build/aligned.apk
