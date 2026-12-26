@@ -35,8 +35,10 @@ final class Icon {
     b.setDensity(b.getWidth() * 160 / 48);  // 48dp, the size of a normal launcher icon
   }
 
+  /** Null if the image is damaged. */
   static Icon decode(String base64, String shape) {
-    byte[] png = Base64.decode(base64, Base64.DEFAULT);
+    byte[] png;
+    try { png = Base64.decode(base64, Base64.DEFAULT); } catch (IllegalArgumentException e) { return null; }
     Bitmap b = BitmapFactory.decodeByteArray(png, 0, png.length);
     return b == null ? null : new Icon(b, MASK.equals(shape));
   }

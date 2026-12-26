@@ -19,6 +19,8 @@ import java.util.Map;
 final class OpenType {
   static final class Face {
     int index, weight = 400;
+    /** Percent of the normal width. For a variable font see the wdth axis. */
+    float width = 100;
     boolean italic, latin, han;
     String name = "", postScript = "";
     /** Axis tag -> min, default, max. Empty if the font isn't variable. */
@@ -28,6 +30,8 @@ final class OpenType {
   /** Real fonts build a glyph from a few others. CVE-2025-27363 needs tens of thousands. */
   private static final int MAX_COMPONENTS = 256;
   private static final int LATIN = 'g', HAN = 0x7684;
+  /** OS/2 width classes 1 to 9 in percent. */
+  private static final float[] WIDTHS = {50, 62.5f, 75, 87.5f, 100, 112.5f, 125, 150, 200};
   // Roboto's line height, as parts of the em
   private static final double ASCENT = 1900 / 2048.0, DESCENT = -500 / 2048.0;
 
@@ -142,6 +146,8 @@ final class OpenType {
       int w = u16(b, os2[0] + 4);
       f.weight = Math.max(100, Math.min(900, w < 10 ? w * 100 : w));
       f.italic |= (u16(b, os2[0] + 62) & 0x201) != 0;
+      int width = u16(b, os2[0] + 6);
+      if (width >= 1 && width <= 9) f.width = WIDTHS[width - 1];
     }
     int[] fvar = t.get("fvar");
     if (fvar != null) {
@@ -152,6 +158,9 @@ final class OpenType {
       }
     }
     names(b, t.get("name")[0], f);
+    // Some condensed fonts don't set the width class
+    if (f.width == 100 && f.postScript.matches(".*(Condensed|Compressed|Narrow).*"))
+      f.width = f.postScript.matches(".*Semi-?(Condensed|Narrow).*") ? 87.5f : 75;
     int cmap = t.get("cmap")[0], n = u16(b, cmap + 2);
     for (int i = 0; i < n; i++) {
       int platform = u16(b, cmap + 4 + 8 * i), sub = cmap + b.getInt(cmap + 8 + 8 * i);

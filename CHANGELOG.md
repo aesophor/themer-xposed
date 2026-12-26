@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.3.3 - 2026-12-27
+
+### Fixed
+- Imported fonts: collections with Japanese, Korean and Chinese versions use the Chinese one, and condensed files no longer replace the normal width. Import a font again to get this.
+- Condensed text stays condensed if the imported font has no condensed width.
+- The preview of a Chinese font shows Latin letters in Roboto, as the system does.
+- Serif text in Simplified Chinese keeps its own font if only a Traditional one was imported, and the other way round.
+- If SystemUI or the launcher keeps crashing after a start, the stock font comes back at once. Restarting three times in a row, each time within 90 seconds, also brings it back, e.g. if a font can't be read. It stays until you choose a font again. Safe mode uses the stock font too.
+- A failed start is counted once, not twice, so the stock font comes back after three as intended.
+- The chosen font stays after Android updates its own fonts.
+- Icon pages: a damaged icon or icon pack no longer closes the app, a failed save is reported, and rotating the phone during an import no longer shows old icons.
+- A file that hangs, e.g. in the cloud, no longer blocks the icon list or font import, and a failed export no longer deletes a file it couldn't open.
+- Font page: the choice no longer changes by itself, an import survives rotating the phone, and a failed save keeps the old font.
+
+### Updating from 1.3.2
+Restart the phone after installing. If you imported a font, import it again.
+
 ## 1.3.2 - 2026-12-26
 
 Icon Changer is now **Themer**. It keeps your icons and settings.

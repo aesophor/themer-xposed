@@ -2,7 +2,6 @@ package com.q25.iconchanger;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
@@ -25,20 +24,32 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.File;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /** Chooses the system font. The font map is made at boot, so a change needs a restart. */
 public final class FontActivity extends Activity {
   private static final int IMPORT = 1;
   private static final int MAX_FILES = 20;
+  private static final int OPEN_SECONDS = 900, READ_SECONDS = 120;
   private static final String FILE_PREFIX = "font_";
 
-  private final ExecutorService worker = Executors.newSingleThreadExecutor();
+  // An import goes on when the screen is rotated, which makes a new activity. The last two are for the main thread only.
+  private static final ExecutorService worker = Executors.newSingleThreadExecutor();
+  private static boolean importing;
+  private static FontActivity current;
+
   private SharedPreferences prefs;  // null if the module isn't active
   private TextView status;
   private Button add, delete;  // delete is null if no font was imported
@@ -47,10 +58,16 @@ public final class FontActivity extends Activity {
     super.onCreate(state);
     getActionBar().setDisplayHomeAsUpEnabled(true);
     prefs = MainActivity.prefs(this, FontHook.PREFS);
+    current = this;
     show();
   }
 
-  @Override protected void onDestroy() { super.onDestroy(); worker.shutdown(); }
+  @Override protected void onStart() { super.onStart(); current = this; }
+
+  @Override protected void onDestroy() {
+    super.onDestroy();
+    if (current == this) current = null;
+  }
 
   private void show() {
     RadioGroup group = new RadioGroup(this);
@@ -61,14 +78,12 @@ public final class FontActivity extends Activity {
     CustomFont custom = CustomFont.saved(prefs);
     if (custom != null) {
       Typeface face = null;
-      try { face = custom.typeface(folder()); } catch (Exception e) { Log.e("Q25IconChanger", "preview", e); }
+      try { face = custom.typeface(folder(), false); } catch (Exception e) { Log.e("Q25IconChanger", "preview", e); }
       option(group, FontHook.CUSTOM, chosen, custom.name, face);
     }
-    group.setOnCheckedChangeListener((g, id) -> choose((String) g.findViewById(id).getTag()));
-
     add = new Button(this);
     add.setText(R.string.font_import);
-    add.setEnabled(prefs != null);
+    add.setEnabled(prefs != null && !importing);
     add.setOnClickListener(v -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
         .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), IMPORT));
     group.addView(add, new LinearLayout.LayoutParams(-2, -2));
@@ -76,6 +91,7 @@ public final class FontActivity extends Activity {
     if (custom != null) {
       delete = new Button(this);
       delete.setText(R.string.font_delete);
+      delete.setEnabled(!importing);
       delete.setOnClickListener(v -> new AlertDialog.Builder(this).setMessage(getString(R.string.font_delete_ask, custom.name))
           .setPositiveButton(R.string.font_delete_confirm, (d, w) -> deleteFont())
           .setNegativeButton(android.R.string.cancel, null).show());
@@ -93,12 +109,15 @@ public final class FontActivity extends Activity {
   private void option(RadioGroup group, String id, String chosen, String name, Typeface face) {
     RadioButton b = new RadioButton(this);
     b.setId(View.generateViewId());
-    b.setTag(id);
+    b.setSaveEnabled(false);  // ids differ each time, so Android would restore the choice to another font
     b.setText(name);
     b.setTextSize(18);
     b.setTypeface(face);
     b.setEnabled(prefs != null);
     b.setChecked(id.equals(chosen));
+    // Also when it is chosen already: after trouble with a font, that is how to try it again. This app may not know
+    // of the trouble, as it keeps the fonts it was started with.
+    b.setOnClickListener(v -> choose(id));
     group.addView(b, new LinearLayout.LayoutParams(-1, -2));
     TextView sample = new TextView(this);
     sample.setText(R.string.font_sample);
@@ -111,8 +130,22 @@ public final class FontActivity extends Activity {
   private void choose(String id) {
     SharedPreferences.Editor e = prefs.edit().putLong(FontHook.KEY_TIME, System.currentTimeMillis());
     if (id.isEmpty()) e.remove(FontHook.KEY_FONT); else e.putString(FontHook.KEY_FONT, id);
-    if (!e.commit()) toast(getString(R.string.save_failed));
-    showStatus();
+    if (commit(e)) { showStatus(); return; }
+    toast(getString(R.string.save_failed));
+    status.post(this::show);
+  }
+
+  /** If the file can't be written, Android still keeps the new values in memory: this puts the old ones back. */
+  private boolean commit(SharedPreferences.Editor e) {
+    Map<String, ?> old = prefs.getAll();
+    if (e.commit()) return true;
+    SharedPreferences.Editor back = prefs.edit().clear();
+    for (Map.Entry<String, ?> o : old.entrySet()) {
+      if (o.getValue() instanceof Long) back.putLong(o.getKey(), (Long) o.getValue());
+      else back.putString(o.getKey(), (String) o.getValue());
+    }
+    MainActivity.rollBack(this, FontHook.PREFS, back);
+    return false;
   }
 
   /** The system has its own copy, so a font in use keeps working until the restart. */
@@ -120,7 +153,7 @@ public final class FontActivity extends Activity {
     SharedPreferences.Editor e = prefs.edit().remove(CustomFont.KEY);
     if (FontHook.CUSTOM.equals(prefs.getString(FontHook.KEY_FONT, "")))
       e.remove(FontHook.KEY_FONT).putLong(FontHook.KEY_TIME, System.currentTimeMillis());
-    if (!e.commit()) { toast(getString(R.string.save_failed)); return; }
+    if (!commit(e)) { toast(getString(R.string.save_failed)); return; }
     try { clear(folder(), FILE_PREFIX); } catch (Exception x) { Log.e("Q25IconChanger", "font delete", x); }
     show();
   }
@@ -128,6 +161,7 @@ public final class FontActivity extends Activity {
   private void showStatus() {
     status.setVisibility(View.VISIBLE);
     if (prefs == null) { status.setText(R.string.inactive); return; }
+    if (importing) { status.setText(R.string.font_importing); return; }
     if (applied()) { status.setVisibility(View.GONE); return; }
     long boot = System.currentTimeMillis() - SystemClock.elapsedRealtime();
     boolean restarted = prefs.getLong(FontHook.KEY_TIME, 0) < boot;
@@ -145,13 +179,12 @@ public final class FontActivity extends Activity {
     return chosen.equals(FontHook.CUSTOM) && custom != null && custom.files.contains(found);
   }
 
-  /** Where Vector keeps our preferences. The system can read it at boot, before the phone is unlocked. */
   private File folder() throws Exception {
-    return ((File) Context.class.getMethod("getSharedPreferencesPath", String.class).invoke(this, FontHook.PREFS)).getParentFile();
+    return MainActivity.file(this, FontHook.PREFS).getParentFile();
   }
 
   @Override protected void onActivityResult(int request, int result, Intent data) {
-    if (request != IMPORT || result != RESULT_OK || data == null || prefs == null) return;
+    if (request != IMPORT || result != RESULT_OK || data == null || prefs == null || importing) return;
     List<Uri> uris = new ArrayList<>();
     if (data.getClipData() != null) {
       for (int i = 0; i < data.getClipData().getItemCount(); i++) uris.add(data.getClipData().getItemAt(i).getUri());
@@ -159,8 +192,8 @@ public final class FontActivity extends Activity {
     if (uris.isEmpty()) return;
     add.setEnabled(false);
     if (delete != null) delete.setEnabled(false);
-    status.setVisibility(View.VISIBLE);
-    status.setText(R.string.font_importing);
+    importing = true;
+    showStatus();
     worker.execute(() -> {
       String error = null;
       try { importFonts(uris); } catch (Throwable e) {  // also out of memory
@@ -169,8 +202,9 @@ public final class FontActivity extends Activity {
       }
       String message = error;
       runOnUiThread(() -> {
+        importing = false;
         if (message != null) toast(message);
-        if (!isFinishing() && !isDestroyed()) show();
+        if (current != null) current.show();
       });
     });
   }
@@ -188,17 +222,18 @@ public final class FontActivity extends Activity {
     try {
       for (Uri uri : uris) {
         File f = new File(temp, FILE_PREFIX + time + "_" + files.size());
-        try (InputStream in = getContentResolver().openInputStream(uri)) { FontFile.write(in, f); }
+        copy(uri, f);
         files.add(f);
         names.add(f.getName());
       }
       CustomFont font = CustomFont.make(files, names);
       font.time = time;
       for (int i = 0; i < files.size(); i++) if (font.isLatin(names.get(i))) OpenType.fitLineHeight(files.get(i));
-      tryOut(font.typeface(temp));
+      tryOut(font.typeface(temp, false));
+      if (font.has(CustomFont.CONDENSED)) tryOut(font.typeface(temp, true));
       for (File f : files) try (InputStream in = new java.io.FileInputStream(f)) { FontFile.write(in, new File(folder, f.getName())); }
-      saved = prefs.edit().putString(CustomFont.KEY, font.toJson()).putString(FontHook.KEY_FONT, FontHook.CUSTOM)
-          .putLong(FontHook.KEY_TIME, time).commit();
+      saved = commit(prefs.edit().putString(CustomFont.KEY, font.toJson()).putString(FontHook.KEY_FONT, FontHook.CUSTOM)
+          .putLong(FontHook.KEY_TIME, time));
       if (!saved) throw new IOException("not saved");
     } finally {
       clear(temp, "");
@@ -206,6 +241,36 @@ public final class FontActivity extends Activity {
       File[] all = folder.listFiles();
       if (all != null) for (File f : all)
         if (f.getName().startsWith(FILE_PREFIX) && f.getName().startsWith(FILE_PREFIX + time) != saved) f.delete();
+    }
+  }
+
+  /**
+   * Gives up when no data comes for a while: a file from the cloud can hang, and no other import could start.
+   * Opening may take longer, as some apps download the whole file first.
+   */
+  private void copy(Uri uri, File out) throws Exception {
+    // Waits left, not a time: the clock goes on while the phone sleeps or Android has frozen this app
+    AtomicInteger left = new AtomicInteger(OPEN_SECONDS);
+    FutureTask<Void> task = new FutureTask<>(() -> {
+      try (InputStream in = new FilterInputStream(getContentResolver().openInputStream(uri)) {
+        @Override public int read(byte[] b, int off, int len) throws IOException {
+          int n = super.read(b, off, len);
+          left.set(READ_SECONDS);  // only now: some apps download the whole file at the first read
+          return n;
+        }
+      }) { FontFile.write(in, out); }
+      return null;
+    });
+    new Thread(task, "font-read").start();
+    while (true) {
+      try {
+        task.get(1, TimeUnit.SECONDS);
+        return;
+      } catch (TimeoutException e) {
+        if (left.decrementAndGet() > 0) continue;
+        task.cancel(true);
+        throw new IOException("the file does not load");
+      } catch (ExecutionException e) { throw new IOException(e.getCause().getMessage(), e.getCause()); }
     }
   }
 
@@ -229,6 +294,6 @@ public final class FontActivity extends Activity {
     if (files != null) for (File f : files) if (f.getName().startsWith(prefix)) f.delete();
   }
 
-  private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
+  private void toast(String s) { Toast.makeText(getApplicationContext(), s, Toast.LENGTH_LONG).show(); }
   private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
 }

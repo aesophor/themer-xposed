@@ -39,5 +39,5 @@
     <string name="font_delete_confirm">刪除</string>
     <string name="font_importing">匯入中…</string>
     <string name="font_restart">重新開機後套用</string>
-    <string name="font_failed">字型尚未套用。請在 Vector 為這個 app 勾選「系統框架」，再重新開機。</string>
+    <string name="font_failed">目前沒有使用這個字型。如果手機曾無法正常開機，或主畫面一直當掉，可能是這個字型造成的，請改選其他字型，或再點一次重試。否則請在 Vector 為這個 app 勾選「系統框架」，再重新開機。</string>
 </resources>

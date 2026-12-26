@@ -40,5 +40,5 @@
     <string name="font_delete_confirm">Delete</string>
     <string name="font_importing">Importing…</string>
     <string name="font_restart">Restart the phone to apply</string>
-    <string name="font_failed">The font was not applied. In Vector, tick System Framework for this app, then restart the phone.</string>
+    <string name="font_failed">The font is not in use. If the phone had trouble starting or the home screen kept crashing, this font may be the cause: choose another one, or tap it again to retry. Otherwise tick System Framework for this app in Vector, then restart the phone.</string>
 </resources>

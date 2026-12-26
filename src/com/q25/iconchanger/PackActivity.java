@@ -121,7 +121,11 @@ public final class PackActivity extends Activity {
       image.setImageBitmap(b);
       if (b == null) worker.execute(() -> {
         if (!n.equals(image.getTag())) return;  // scrolled past
-        Bitmap loaded = pack.bitmap(n);
+        Bitmap loaded;
+        try { loaded = pack.bitmap(n); } catch (Throwable e) {  // one bad icon must not close the app
+          Log.e("Q25IconChanger", "pack icon " + n, e);
+          return;
+        }
         if (loaded == null) return;
         cache.put(n, loaded);
         runOnUiThread(() -> { if (n.equals(image.getTag())) image.setImageBitmap(loaded); });

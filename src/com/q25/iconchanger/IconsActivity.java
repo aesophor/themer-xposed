@@ -50,6 +50,7 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -58,6 +59,7 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicLong;
 
 /** Lists the installed apps; tap one to choose its icon. */
 public final class IconsActivity extends Activity {
@@ -70,7 +72,16 @@ public final class IconsActivity extends Activity {
     Drawable original, custom;
   }
 
-  private final ExecutorService worker = Executors.newSingleThreadExecutor();
+  /** One for all: after a rotation the new activity loads its list once the old one's work is saved. */
+  private static final ExecutorService worker = Executors.newSingleThreadExecutor();
+  /** For files the user chose, e.g. in the cloud: one that hangs must not hold up the worker. */
+  private static final ExecutorService files = Executors.newCachedThreadPool();
+  private static IconsActivity current;  // main thread only
+  // Choices are numbered: an image that loads slowly must not replace what was chosen, and saved, after it.
+  private static final AtomicLong number = new AtomicLong();
+  // The last choice saved per app, and for all. Only used on the worker.
+  private static final Map<String, Long> saved = new HashMap<>();
+  private static long savedForAll;
   private final List<App> all = new ArrayList<>(), shown = new ArrayList<>();
   private final Adapter adapter = new Adapter();
   private SharedPreferences index;  // null if the module isn't active
@@ -79,6 +90,7 @@ public final class IconsActivity extends Activity {
 
   @Override protected void onCreate(Bundle state) {
     super.onCreate(state);
+    current = this;
     getActionBar().setDisplayHomeAsUpEnabled(true);
     if (state != null) picking = state.getString("picking");
     try {
@@ -112,7 +124,13 @@ public final class IconsActivity extends Activity {
     worker.execute(this::load);
   }
 
-  @Override protected void onDestroy() { super.onDestroy(); worker.shutdown(); }
+  @Override protected void onStart() { super.onStart(); current = this; }
+
+  @Override protected void onDestroy() {
+    super.onDestroy();
+    if (current == this) current = null;
+  }
+
   @Override protected void onSaveInstanceState(Bundle s) { super.onSaveInstanceState(s); s.putString("picking", picking); }
 
   @SuppressWarnings("deprecation")  // Vector moves these files to a folder the hooked processes can read
@@ -121,6 +139,7 @@ public final class IconsActivity extends Activity {
   private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
 
   private void load() {
+    if (isDestroyed()) return;
     PackageManager pm = getPackageManager();
     Map<String, App> found = new TreeMap<>();
     for (ResolveInfo ri : pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)) {
@@ -150,7 +169,7 @@ public final class IconsActivity extends Activity {
   private void filter() {
     String q = search.getText().toString().trim().toLowerCase(Locale.ROOT);
     shown.clear();
-    for (App a : all) if (a.label.toLowerCase(Locale.ROOT).contains(q) || a.pkg.contains(q)) shown.add(a);
+    for (App a : all) if (a.label.toLowerCase(Locale.ROOT).contains(q) || a.pkg.toLowerCase(Locale.ROOT).contains(q)) shown.add(a);
     adapter.notifyDataSetChanged();
   }
 
@@ -170,19 +189,34 @@ public final class IconsActivity extends Activity {
     if (index.contains(a.pkg)) {
       boolean mask = Icon.MASK.equals(index.getString(a.pkg, null));
       items.add(getString(mask ? R.string.shape_plain : R.string.shape_mask));
-      actions.add(() -> {
-        index.edit().putString(a.pkg, mask ? Icon.PLAIN : Icon.MASK).commit();
+      actions.add(() -> worker.execute(() -> {
+        String old = index.getString(a.pkg, null);
+        if (old == null) return;  // reset meanwhile
+        if (!index.edit().putString(a.pkg, mask ? Icon.PLAIN : Icon.MASK).commit()) notSaved(a.pkg, old);
         changed(a.pkg);
-      });
+      }));
       items.add(getString(R.string.reset));
       actions.add(() -> {
-        index.edit().remove(a.pkg).commit();
-        prefs(Icon.file(a.pkg)).edit().clear().commit();
-        changed(a.pkg);
+        long n = number.incrementAndGet();
+        worker.execute(() -> {
+          String old = index.getString(a.pkg, null);
+          if (old == null) return;
+          if (index.edit().remove(a.pkg).commit()) {
+            prefs(Icon.file(a.pkg)).edit().clear().commit();
+            saved.put(a.pkg, n);
+          } else notSaved(a.pkg, old);
+          changed(a.pkg);
+        });
       });
     }
     new AlertDialog.Builder(this).setTitle(a.label)
         .setItems(items.toArray(new String[0]), (d, which) -> actions.get(which).run()).show();
+  }
+
+  /** Android keeps a value that couldn't be written in memory: this puts the old one back. */
+  private void notSaved(String pkg, String shape) {
+    MainActivity.rollBack(this, Icon.INDEX, index.edit().putString(pkg, shape));
+    toast(getString(R.string.save_failed));
   }
 
   private void pick(String pkg) {
@@ -238,7 +272,7 @@ public final class IconsActivity extends Activity {
     scroll.addView(box);
     AlertDialog d = new AlertDialog.Builder(this).setView(scroll)
         .setPositiveButton(R.string.reset_confirm, (x, w) ->
-            worker.execute(() -> apply(new TreeMap<>(), true, getString(R.string.reset_done))))
+            applyAll(new TreeMap<>(), true, getString(R.string.reset_done)))
         .setNegativeButton(android.R.string.cancel, null).show();
     d.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
     Button ok = d.getButton(AlertDialog.BUTTON_POSITIVE);
@@ -254,7 +288,6 @@ public final class IconsActivity extends Activity {
   private void toast(String s) { runOnUiThread(() -> Toast.makeText(this, s, Toast.LENGTH_LONG).show()); }
 
   private void exportTo(Uri uri) {
-    boolean opened = false;
     try {
       Map<String, Backup.Entry> icons = new TreeMap<>();
       List<String> skipped = new ArrayList<>();  // damaged: one of these would make the whole file fail to import
@@ -270,52 +303,82 @@ public final class IconsActivity extends Activity {
       ByteArrayOutputStream zip = new ByteArrayOutputStream();
       Backup.write(zip, icons);
       if (!Backup.read(new ByteArrayInputStream(zip.toByteArray()), MAX_PX).keySet().equals(icons.keySet())) throw new IOException("check");
+      files.execute(() -> write(uri, zip.toByteArray(), icons.size(), skipped));
+    } catch (Throwable e) {
+      Log.e("Q25IconChanger", "export", e);
+      toast(getString(R.string.export_failed, e.getMessage()));
+    }
+  }
+
+  private void write(Uri uri, byte[] zip, int count, List<String> skipped) {
+    boolean opened = false;
+    try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+      if (out == null) throw new IOException("no access");
       opened = true;
-      try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) { zip.writeTo(out); }
-      try (InputStream in = getContentResolver().openInputStream(uri)) {
-        if (!Arrays.equals(in.readAllBytes(), zip.toByteArray())) throw new IOException("the file is incomplete");
-      }
-      toast(skipped.isEmpty() ? getString(R.string.exported, icons.size())
-          : getString(R.string.exported_skipped, icons.size(), skipped.size(), TextUtils.join(", ", skipped)));
+      out.write(zip);
     } catch (Throwable e) {
       Log.e("Q25IconChanger", "export", e);
       if (opened) try { DocumentsContract.deleteDocument(getContentResolver(), uri); } catch (Exception x) { /* leaves a partial file */ }
       toast(getString(R.string.export_failed, e.getMessage()));
+      return;
     }
+    byte[] back = null;
+    try (InputStream in = getContentResolver().openInputStream(uri)) { back = in.readAllBytes(); }
+    catch (Throwable e) { Log.w("Q25IconChanger", "export not checked", e); }
+    // Not deleted: a cloud service may only show the old content for a while
+    if (back != null && !Arrays.equals(back, zip)) toast(getString(R.string.export_failed, "the file is incomplete"));
+    else toast(skipped.isEmpty() ? getString(R.string.exported, count)
+        : getString(R.string.exported_skipped, count, skipped.size(), TextUtils.join(", ", skipped)));
   }
 
   private void importFrom(Uri uri) {
     try {
       Map<String, Backup.Entry> icons;
       try (InputStream in = getContentResolver().openInputStream(uri)) { icons = Backup.read(in, MAX_PX); }
-      runOnUiThread(() -> {
-        if (isFinishing() || isDestroyed()) return;
-        String done = getString(R.string.imported, icons.size());
-        new AlertDialog.Builder(this).setTitle(R.string.import_icons)
-            .setMessage(getString(R.string.import_ask, icons.size(), index.getAll().size()))
-            .setPositiveButton(R.string.import_merge, (d, w) -> worker.execute(() -> apply(icons, false, done)))
-            .setNeutralButton(R.string.import_replace, (d, w) -> worker.execute(() -> apply(icons, true, done)))
-            .setNegativeButton(android.R.string.cancel, null).show();
-      });
+      runOnUiThread(() -> { if (current != null && !current.isFinishing()) current.askImport(icons); });
     } catch (Throwable e) {  // also out of memory
       Log.e("Q25IconChanger", "import", e);
       toast(getString(R.string.import_failed, e.getMessage()));
     }
   }
 
-  /**
-   * Images first and the index last, in one write: the index is what makes the hooks look for an image.
-   * If anything can't be saved, what was already written is put back.
-   */
-  private void apply(Map<String, Backup.Entry> icons, boolean replace, String done) {
-    Map<String, ?> before = index.getAll();
+  private void askImport(Map<String, Backup.Entry> icons) {
+    if (index == null) return;
+    String done = getString(R.string.imported, icons.size());
+    new AlertDialog.Builder(this).setTitle(R.string.import_icons)
+        .setMessage(getString(R.string.import_ask, icons.size(), index.getAll().size()))
+        .setPositiveButton(R.string.import_merge, (d, w) -> applyAll(icons, false, done))
+        .setNeutralButton(R.string.import_replace, (d, w) -> applyAll(icons, true, done))
+        .setNegativeButton(android.R.string.cancel, null).show();
+  }
+
+  private void applyAll(Map<String, Backup.Entry> icons, boolean replace, String done) {
+    long n = number.incrementAndGet();
+    worker.execute(() -> apply(icons, replace, done, n));
+  }
+
+  private void apply(Map<String, Backup.Entry> icons, boolean replace, String done, long n) {
     Set<String> removed = new TreeSet<>();
     if (replace) {
-      removed.addAll(before.keySet());
+      removed.addAll(index.getAll().keySet());
       removed.removeAll(icons.keySet());
     }
     Set<String> changed = new TreeSet<>(icons.keySet());
     changed.addAll(removed);
+    boolean ok = store(icons, removed);
+    if (ok && replace) savedForAll = n;
+    else if (ok) for (String pkg : icons.keySet()) saved.put(pkg, n);
+    notifyHooks(changed.toArray(new String[0]));
+    load();
+    toast(ok ? done : getString(R.string.save_failed));
+  }
+
+  /**
+   * Images first and the index last, in one write: the index is what makes the hooks look for an image.
+   * If anything can't be saved, what was already written is put back.
+   */
+  private boolean store(Map<String, Backup.Entry> icons, Set<String> removed) {
+    Map<String, ?> before = index.getAll();
     Map<String, String> old = new TreeMap<>();
     boolean saved = false;
     try {
@@ -335,17 +398,17 @@ public final class IconsActivity extends Activity {
       if (!saved) {
         for (Map.Entry<String, String> e : old.entrySet()) {
           SharedPreferences.Editor p = prefs(Icon.file(e.getKey())).edit();
-          (e.getValue().isEmpty() ? p.clear() : p.putString(Icon.KEY_PNG, e.getValue())).commit();
+          MainActivity.rollBack(this, Icon.file(e.getKey()), e.getValue().isEmpty() ? p.clear() : p.putString(Icon.KEY_PNG, e.getValue()));
         }
         SharedPreferences.Editor edit = index.edit();
+        Set<String> changed = new TreeSet<>(icons.keySet());
+        changed.addAll(removed);
         for (String pkg : changed)
           if (before.containsKey(pkg)) edit.putString(pkg, (String) before.get(pkg)); else edit.remove(pkg);
-        edit.commit();
+        MainActivity.rollBack(this, Icon.INDEX, edit);
       }
     }
-    notifyHooks(changed.toArray(new String[0]));
-    load();
-    toast(saved ? done : getString(R.string.save_failed));
+    return saved;
   }
 
   private static void save(SharedPreferences.Editor e) throws IOException { if (!e.commit()) throw new IOException("not saved"); }
@@ -354,24 +417,27 @@ public final class IconsActivity extends Activity {
     if (request == EXPORT || request == IMPORT) {
       if (result != RESULT_OK || data == null || data.getData() == null || index == null) return;
       Uri uri = data.getData();
-      worker.execute(() -> { if (request == EXPORT) exportTo(uri); else importFrom(uri); });
+      if (request == EXPORT) worker.execute(() -> exportTo(uri)); else files.execute(() -> importFrom(uri));
       return;
     }
     String pkg = picking;
     picking = null;
     if (result != RESULT_OK || data == null || pkg == null || index == null) return;
-    worker.execute(() -> {
+    long n = number.incrementAndGet();
+    files.execute(() -> {
       try {
         Bitmap b = square(request == PACK
             ? new Pack(this, data.getStringExtra(PackActivity.EXTRA_PACK)).bitmap(data.getStringExtra(PackActivity.EXTRA_NAME))
             : decode(data.getData()));
         ByteArrayOutputStream png = new ByteArrayOutputStream();
         b.compress(Bitmap.CompressFormat.PNG, 100, png);
-        // The image first: the index is what makes the hooks look for it.
-        if (!prefs(Icon.file(pkg)).edit().putString(Icon.KEY_PNG, Base64.encodeToString(png.toByteArray(), Base64.NO_WRAP)).commit()
-            || !index.edit().putString(pkg, opaque(b) ? Icon.MASK : Icon.PLAIN).commit()) throw new java.io.IOException("write");
-        runOnUiThread(() -> changed(pkg));
-      } catch (Exception e) {
+        Backup.Entry icon = new Backup.Entry(opaque(b) ? Icon.MASK : Icon.PLAIN, png.toByteArray());
+        worker.execute(() -> {
+          if (saved.getOrDefault(pkg, 0L) > n || savedForAll > n) return;
+          if (store(Map.of(pkg, icon), Set.of())) saved.put(pkg, n); else toast(getString(R.string.save_failed));
+          changed(pkg);
+        });
+      } catch (Throwable e) {  // also out of memory
         Log.e("Q25IconChanger", "import", e);
         runOnUiThread(() -> Toast.makeText(this, getString(R.string.failed, e.getMessage()), Toast.LENGTH_LONG).show());
       }
@@ -402,7 +468,7 @@ public final class IconsActivity extends Activity {
     int[] px = new int[n * n];
     b.getPixels(px, 0, n, 0, 0, n, n);
     for (int p : px) if (p >>> 24 < 250) clear++;
-    return clear < px.length / 100;
+    return clear * 100 < px.length;
   }
 
   /** One broadcast for all: each one makes every hooked process look up all changed apps again. */
@@ -410,8 +476,13 @@ public final class IconsActivity extends Activity {
     sendBroadcast(new Intent(Icon.ACTION).putExtra(Icon.EXTRA_PACKAGES, pkgs).addFlags(Intent.FLAG_RECEIVER_FOREGROUND));
   }
 
+  /** Also updates the page on the screen, which is another one after a rotation. */
   private void changed(String pkg) {
     notifyHooks(pkg);
+    runOnUiThread(() -> { if (current != null) current.refresh(pkg); });
+  }
+
+  private void refresh(String pkg) {
     for (App a : all) if (a.pkg.equals(pkg)) a.custom = custom(pkg);
     adapter.notifyDataSetChanged();
   }

@@ -22,13 +22,15 @@ final class Fonts {
   static FontConfig custom(FontConfig config, CustomFont font, File dir) {
     List<FontConfig.FontFamily> chinese = new ArrayList<>();
     // For text without a language the first one is used. With a language, Android prefers the family tagged with it.
-    boolean both = font.has(CustomFont.TC) && font.has(CustomFont.SC);
-    String traditional = "zh-Hant,zh-Bopo", simplified = "zh-Hans", all = traditional + "," + simplified;
-    for (String use : new String[] {CustomFont.TC, CustomFont.SC}) {
-      if (!font.has(use)) continue;
-      List<FontConfig.Font> fonts = fonts(font, use, dir);
-      fonts.addAll(serif(config, use.equals(CustomFont.TC) ? "Hant" : "Hans"));
-      chinese.add(family(fonts, !both ? all : use.equals(CustomFont.TC) ? traditional : simplified));
+    // A font for one script is used for both, but in two families: each has the stock serif fonts of its own script.
+    boolean tc = font.has(CustomFont.TC), sc = font.has(CustomFont.SC);
+    if (tc || sc) {
+      List<FontConfig.Font> hant = fonts(font, tc ? CustomFont.TC : CustomFont.SC, dir);
+      List<FontConfig.Font> hans = fonts(font, sc ? CustomFont.SC : CustomFont.TC, dir);
+      hant.addAll(serif(config, "Hant"));
+      hans.addAll(serif(config, "Hans"));
+      chinese.add(family(hant, "zh-Hant,zh-Bopo"));
+      chinese.add(tc ? 1 : 0, family(hans, "zh-Hans"));
     }
     return apply(config, font.has(CustomFont.LATIN) ? family(fonts(font, CustomFont.LATIN, dir), "") : null,
         font.has(CustomFont.CONDENSED) ? family(fonts(font, CustomFont.CONDENSED, dir), "") : null, chinese);

@@ -12,6 +12,7 @@ import org.json.JSONObject;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -33,44 +34,111 @@ final class CustomFont {
   final List<String> files = new ArrayList<>();
   final List<Entry> entries = new ArrayList<>();
 
+  /** A face and the name of its file. */
+  private static final class Source {
+    final String file;
+    final OpenType.Face face;
+    Source(String file, OpenType.Face face) { this.file = file; this.face = face; }
+  }
+
   /** @param sources the files to read; names what they will be called where they are kept */
   static CustomFont make(List<File> sources, List<String> names) throws IOException {
     CustomFont c = new CustomFont();
-    boolean italicFile = false;
-    List<List<OpenType.Face>> all = new ArrayList<>();
-    for (File f : sources) {
-      List<OpenType.Face> faces = OpenType.read(f);
-      for (OpenType.Face a : faces) italicFile |= !a.han && a.italic;
-      all.add(faces);
-    }
-    Set<String> titles = new LinkedHashSet<>();
-    for (int i = 0; i < all.size(); i++) {
+    List<Source> latin = new ArrayList<>(), condensed = new ArrayList<>(), simplified = new ArrayList<>(), other = new ArrayList<>();
+    for (int i = 0; i < sources.size(); i++) {
       c.files.add(names.get(i));
-      for (OpenType.Face f : all.get(i)) {
-        if (f.han) {
-          String use = script(f);
-          if (use == null) continue;
-          c.add(use, names.get(i), f, f.italic, 100);
-        } else if (f.latin) {
-          c.add(LATIN, names.get(i), f, f.italic, 100);
-          if (f.axes.containsKey("wdth")) c.add(CONDENSED, names.get(i), f, f.italic, 75);
-          if (!italicFile && (f.axes.containsKey("slnt") || f.axes.containsKey("ital"))) c.add(LATIN, names.get(i), f, true, 100);
-        } else continue;
-        if (!f.italic) titles.add(f.name);
+      for (OpenType.Face f : OpenType.read(sources.get(i))) {
+        Source s = new Source(names.get(i), f);
+        if (f.han) (region(f) == SIMPLIFIED ? simplified : other).add(s);
+        else if (f.latin) {
+          latin.add(s);
+          if (width(f, 75) < 85) condensed.add(s);  // not semi-condensed
+        }
       }
     }
+    latin = family(latin, 100);
+    condensed = family(condensed, 75);
+    // Without a normal one, all condensed text would be e.g. bold: better the stock font
+    if (condensed.stream().noneMatch(CustomFont::normal)) condensed.clear();
+    // The most fitting first, the others for weights it lacks. Foreign ones only if there is nothing else.
+    other.sort(Comparator.comparingInt(s -> region(s.face)));
+    if (!simplified.isEmpty() || !other.isEmpty() && region(other.get(0).face) != FOREIGN) other.removeIf(s -> region(s.face) == FOREIGN);
+    // Next to a Traditional font, one that doesn't say what it is for is the Simplified one, e.g. MiSans and MiSansTC
+    if (simplified.isEmpty() && !other.isEmpty() && region(other.get(0).face) != UNKNOWN)
+      for (Source s : other) if (region(s.face) == UNKNOWN) simplified.add(s);
+
+    Set<String> titles = new LinkedHashSet<>();
+    c.addLatin(LATIN, latin, 100, titles);
+    c.addLatin(CONDENSED, condensed, 75, titles);
+    for (Source s : other) c.add(TC, s, s.face.italic, 100, titles);
+    for (Source s : simplified) c.add(SC, s, s.face.italic, 100, titles);
     if (c.entries.isEmpty()) throw new IOException("no Latin or Chinese letters in it");
     c.name = String.join(" + ", titles);
     return c;
   }
 
-  /** Null for Hong Kong and Macau versions: they come in one file with the Taiwan one, which is used. */
-  private static String script(OpenType.Face f) {
-    if (f.postScript.matches(".*(HK|MO)(-.*)?")) return null;
-    return f.postScript.matches(".*(SC|CN|GB|Hans)(-.*)?") ? SC : TC;
+  /** One width class. A bold file this close still goes with a regular one: some fonts have the class set wrong. */
+  private static final float WIDTH_STEP = 12.5f;
+
+  /**
+   * The sources that go together, as e.g. a condensed bold would look odd next to a regular one. The regular one closest
+   * to the wanted width decides; those most like it come first, as the first of each style is used.
+   */
+  private static List<Source> family(List<Source> all, float wanted) {
+    Source base = null;
+    for (Source s : all) {
+      if (base == null || normal(s) && !normal(base) || normal(s) == normal(base)
+          && Math.abs(width(s.face, wanted) - wanted) < Math.abs(width(base.face, wanted) - wanted)) base = s;
+    }
+    List<Source> family = new ArrayList<>();
+    if (base == null) return family;
+    float width = width(base.face, wanted);
+    for (Source s : all) if (Math.abs(width(s.face, wanted) - width) <= WIDTH_STEP) family.add(s);
+    family.sort(Comparator.comparingDouble(s -> Math.abs(width(s.face, wanted) - width)));
+    return family;
   }
 
-  private void add(String use, String file, OpenType.Face f, boolean italic, int width) {
+  /** Whether it can be used for ordinary text: upright, and not too light or bold. */
+  private static boolean normal(Source s) {
+    float[] range = s.face.axes.get("wght");
+    float weight = range == null ? s.face.weight : Math.max(range[0], Math.min(range[2], 400));
+    return !s.face.italic && Math.abs(weight - 400) <= 100;
+  }
+
+  /** The width in percent the font has when asked for the wanted one. */
+  private static float width(OpenType.Face f, float wanted) {
+    float[] range = f.axes.get("wdth");
+    return range == null ? f.width : Math.max(range[0], Math.min(range[2], wanted));
+  }
+
+  /** Where a font with Chinese characters is made for. Apart from SIMPLIFIED, lower is better for Traditional Chinese. */
+  private static final int SIMPLIFIED = -1, TAIWAN = 0, HONG_KONG = 1, UNKNOWN = 2, FOREIGN = 3;
+
+  /** Names end like NotoSansTC-Bold, NotoSansCJKtc-Bold or, for Source Han Sans in Korean, SourceHanSansK-Bold. */
+  private static int region(OpenType.Face f) {
+    String n = f.postScript;
+    // Founder's names end in the character set, and HK in them is not Hong Kong: FZLTXHK--GBK1-0, FZLTXHB--B51-0
+    if (n.contains("--GB")) return SIMPLIFIED;
+    if (n.contains("--B5")) return TAIWAN;
+    if (n.matches(".*(SC|CN|GB|Hans|CJKsc)(VF)?([-_].*)?")) return SIMPLIFIED;
+    if (n.matches(".*(TC|TW|CNS|Hant|CJKtc)(VF)?([-_].*)?")) return TAIWAN;
+    if (n.matches(".*(HK|HC|MO|CJKhk)(VF)?([-_].*)?")) return HONG_KONG;
+    // Without a region in the name, Source Han and Hiragino are the Japanese ones
+    if (n.matches(".*(JP|KR|CJKjp|CJKkr|SourceHan(Sans|Serif|Mono)(HW)?K?)(VF)?([-_].*)?|Hira.*")) return FOREIGN;
+    return UNKNOWN;
+  }
+
+  private void addLatin(String use, List<Source> sources, int width, Set<String> titles) {
+    boolean italicFile = false;
+    for (Source s : sources) italicFile |= s.face.italic;
+    for (Source s : sources) {
+      add(use, s, s.face.italic, width, titles);
+      if (!italicFile && (s.face.axes.containsKey("slnt") || s.face.axes.containsKey("ital"))) add(use, s, true, width, titles);
+    }
+  }
+
+  private void add(String use, Source s, boolean italic, int width, Set<String> titles) {
+    OpenType.Face f = s.face;
     float[] wght = f.axes.get("wght");
     for (int w = wght == null ? f.weight : 100; w <= (wght == null ? f.weight : 900); w += 100) {
       StringBuilder axes = new StringBuilder();
@@ -83,14 +151,16 @@ final class CustomFont {
       }
       Entry e = new Entry();
       e.use = use;
-      e.file = file;
+      e.file = s.file;
       e.index = f.index;
       e.weight = w;
       e.slant = italic ? 1 : 0;
       e.axes = axes.toString();
       boolean known = false;
       for (Entry o : entries) known |= o.use.equals(use) && o.weight == w && o.slant == e.slant;
-      if (!known) entries.add(e);
+      if (known) continue;
+      entries.add(e);
+      if (!f.italic) titles.add(f.name);
     }
   }
 
@@ -102,7 +172,7 @@ final class CustomFont {
   }
 
   boolean isLatin(String file) {
-    for (Entry e : entries) if (e.file.equals(file) && e.use.equals(LATIN)) return true;
+    for (Entry e : entries) if (e.file.equals(file) && (e.use.equals(LATIN) || e.use.equals(CONDENSED))) return true;
     return false;
   }
 
@@ -112,9 +182,13 @@ final class CustomFont {
   }
 
   /** For the preview, and to try the font before it is saved. */
-  Typeface typeface(File dir) throws IOException {
+  Typeface typeface(File dir, boolean condensed) throws IOException {
     Typeface.CustomFallbackBuilder b = null;
-    for (String use : new String[] {LATIN, TC, SC}) {
+    // As in the system: without a file for Latin letters they stay Roboto, even if the Chinese font has them
+    String latin = condensed ? CONDENSED : LATIN;
+    if (!has(latin)) b = new Typeface.CustomFallbackBuilder(
+        new FontFamily.Builder(new Font.Builder(new File("/system/fonts/Roboto-Regular.ttf")).build()).build());
+    for (String use : new String[] {latin, TC, SC}) {
       FontFamily.Builder family = null;
       for (Entry e : entries) {
         if (!e.use.equals(use)) continue;

@@ -7,6 +7,7 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -25,7 +26,7 @@ final class FontFile {
     if (DIR.exists() && !DIR.renameTo(KEPT)) Hook.log("font files could not be kept: they are copied again");
   }
 
-  private static void restore() throws Exception {
+  static void restore() throws Exception {
     if (KEPT.exists() && !DIR.exists()) KEPT.renameTo(DIR);
     delete(KEPT);
     DIR.mkdirs();
@@ -57,14 +58,17 @@ final class FontFile {
   }
 
   /** File names have the time of the import in them, so another import gets new files. */
-  static void custom(List<String> names, File from) throws Exception {
+  static List<File> custom(List<String> names, File from) throws Exception {
     restore();
+    List<File> files = new ArrayList<>();
     for (String n : names) {
       File in = new File(from, n), out = new File(DIR, n);
       if (in.length() == 0) throw new IOException("missing: " + in);
       if (out.length() != in.length()) try (InputStream s = new FileInputStream(in)) { write(s, out); }
+      files.add(out);
     }
     prune(new HashSet<>(names));
+    return files;
   }
 
   private static void prune(Set<String> keep) {

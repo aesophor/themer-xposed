@@ -5,9 +5,13 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Bundle;
+import android.util.Log;
 import android.util.TypedValue;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+
+import java.io.File;
+import java.io.IOException;
 
 /** Home screen: what can be themed. */
 public final class MainActivity extends Activity {
@@ -41,6 +45,23 @@ public final class MainActivity extends Activity {
   @SuppressWarnings("deprecation")  // Vector moves these files to a folder the hooked processes can read
   static SharedPreferences prefs(Context c, String name) {
     try { return c.getSharedPreferences(name, Context.MODE_WORLD_READABLE); } catch (SecurityException e) { return null; }
+  }
+
+  /** Where Vector keeps our preferences. The system can read it at boot, before the phone is unlocked. */
+  static File file(Context c, String name) throws ReflectiveOperationException {
+    return (File) Context.class.getMethod("getSharedPreferencesPath", String.class).invoke(c, name);
+  }
+
+  /**
+   * After a failed save: writes the old values, given in the editor. If that fails too, only Android's backup copy is
+   * left on disk. The hooks don't know about it, so it gets its normal name back.
+   */
+  static void rollBack(Context c, String name, SharedPreferences.Editor old) {
+    if (old.commit()) return;
+    try {
+      File f = file(c, name), backup = new File(f.getPath() + ".bak");
+      if (!f.exists() && backup.exists() && !backup.renameTo(f)) throw new IOException("rename");
+    } catch (Exception e) { Log.e("Q25IconChanger", "roll back " + name, e); }
   }
 
   /** @return the summary line */

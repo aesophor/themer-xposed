@@ -14,6 +14,8 @@ Requires Android 14 and an LSPosed-based framework, such as Vector.
 
 Updating from 1.0.0: also tick **System Framework** in the module's scope, or the font won't change.
 
+If a font makes the phone hard to use, restart it three times in a row, each time within 90 seconds: the fourth start uses the default font. Tap your font in Themer to try it again.
+
 If an app still *shows* old icons, add it to the scope. Notification icons, shortcuts and logos inside apps don't change.
 
 Apps that bundle their own font keep it, and so do some web pages. Characters Google Sans Flex lacks, such as Cyrillic, use Roboto.
