@@ -1,5 +1,6 @@
 package com.q25.iconchanger;
 
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -15,6 +16,7 @@ import org.xmlpull.v1.XmlPullParserFactory;
 
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -56,6 +58,24 @@ final class Pack {
     });
     read("drawable", (component, drawable) -> all.add(drawable));
     return new ArrayList<>(all);
+  }
+
+  /**
+   * The icons meant for each of the given apps, best first: the one for its launcher activity, then those for its
+   * other activities, as packs often list an activity the app has since renamed.
+   * @param launchers package name -> launcher activity
+   */
+  Map<String, Set<String>> matches(Map<String, String> launchers) throws Exception {
+    Map<String, Set<String>> exact = new HashMap<>(), other = new HashMap<>();
+    read("appfilter", (component, drawable) -> {
+      if (component == null || !component.startsWith("ComponentInfo{") || !component.endsWith("}")) return;
+      ComponentName c = ComponentName.unflattenFromString(component.substring(14, component.length() - 1));
+      if (c == null || !launchers.containsKey(c.getPackageName())) return;
+      (c.getClassName().equals(launchers.get(c.getPackageName())) ? exact : other)
+          .computeIfAbsent(c.getPackageName(), k -> new LinkedHashSet<>()).add(drawable);
+    });
+    other.forEach((app, names) -> exact.computeIfAbsent(app, k -> new LinkedHashSet<>()).addAll(names));
+    return exact;
   }
 
   private interface Item { void item(String component, String drawable); }

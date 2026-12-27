@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.4.0 - 2026-12-27
+
+### Added
+- **Apply icon pack** in the menu of the App icons page: uses an installed icon pack for all apps it has icons for. You can keep the custom icons you already have. Type APPLY to confirm.
+
+### Fixed
+- After Themer is updated, icon changes show in the launcher and SystemUI without restarting the phone.
+
+### Updating from 1.3.3
+Restart the phone once after installing. Later updates won't need it for icons.
+
 ## 1.3.3 - 2026-12-27
 
 ### Fixed

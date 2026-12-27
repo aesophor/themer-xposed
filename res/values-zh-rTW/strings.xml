@@ -40,4 +40,16 @@
     <string name="font_importing">匯入中…</string>
     <string name="font_restart">重新開機後套用</string>
     <string name="font_failed">目前沒有使用這個字型。如果手機曾無法正常開機，或主畫面一直當掉，可能是這個字型造成的，請改選其他字型，或再點一次重試。否則請在 Vector 為這個 app 勾選「系統框架」，再重新開機。</string>
+    <string name="apply_pack">套用圖示包</string>
+    <string name="no_packs">尚未安裝圖示包</string>
+    <string name="pack_reading">正在讀取圖示包…</string>
+    <string name="pack_none">%s 沒有適用於你的 app 的圖示</string>
+    <string name="pack_failed">無法讀取這個圖示包：%s</string>
+    <string name="pack_ask">你的 %2$d 個 app 中，有 %1$d 個在圖示包裡有圖示。其他 app 保持不變。</string>
+    <string name="pack_ask_custom">其中 %1$d 個已有自訂圖示。取代後無法復原，之後可能還要用的話，請先匯出圖示。</string>
+    <string name="pack_ask_type">請輸入大寫 %1$s 以確認。</string>
+    <string name="pack_apply">套用</string>
+    <string name="pack_replace">取代</string>
+    <string name="pack_keep">保留自訂</string>
+    <string name="pack_done">已更換 %d 個圖示</string>
 </resources>

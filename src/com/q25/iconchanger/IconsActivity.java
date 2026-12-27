@@ -64,8 +64,9 @@ import java.util.concurrent.atomic.AtomicLong;
 /** Lists the installed apps; tap one to choose its icon. */
 public final class IconsActivity extends Activity {
   private static final int MAX_PX = 384;
-  private static final int IMAGE = 1, PACK = 2, EXPORT = 3, IMPORT = 4, RESET = 5;
-  private static final String RESET_WORD = "RESET";  // the same in every language
+  private static final int PACK_PX = 192;  // smaller, as the hooked processes keep every icon they show in memory
+  private static final int IMAGE = 1, PACK = 2, EXPORT = 3, IMPORT = 4, RESET = 5, APPLY_PACK = 6;
+  private static final String RESET_WORD = "RESET", APPLY_WORD = "APPLY";  // the same in every language
 
   private static final class App {
     String pkg, label;
@@ -228,12 +229,15 @@ public final class IconsActivity extends Activity {
     if (index == null) return false;
     m.add(0, EXPORT, 0, R.string.export_icons);
     m.add(0, IMPORT, 0, R.string.import_icons);
+    m.add(0, APPLY_PACK, 0, R.string.apply_pack);
     m.add(0, RESET, 0, R.string.reset_all);
     return true;
   }
 
   @Override public boolean onOptionsItemSelected(MenuItem i) {
-    if (i.getItemId() == EXPORT) {
+    if (i.getItemId() == APPLY_PACK) {
+      choosePack();
+    } else if (i.getItemId() == EXPORT) {
       if (index.getAll().isEmpty()) { toast(getString(R.string.no_icons)); return true; }
       String name = "icon-changer-" + new SimpleDateFormat("yyyyMMdd-HHmm", Locale.ROOT).format(new Date()) + ".zip";
       startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
@@ -248,19 +252,90 @@ public final class IconsActivity extends Activity {
     return true;
   }
 
-  /** The button stays disabled until the word is typed exactly. */
+  private void choosePack() {
+    Map<String, String> packs = Pack.installed(getPackageManager());
+    if (packs.isEmpty()) { toast(getString(R.string.no_packs)); return; }
+    List<String> pkgs = new ArrayList<>(packs.keySet());
+    new AlertDialog.Builder(this).setTitle(R.string.apply_pack)
+        .setItems(packs.values().toArray(new String[0]), (d, which) -> {
+          String pkg = pkgs.get(which), label = packs.get(pkg);
+          toast(getString(R.string.pack_reading));
+          files.execute(() -> readPack(pkg, label));
+        }).show();
+  }
+
+  /** Finds the pack's icon for every app. Nothing is changed until the user confirms. */
+  private void readPack(String packPkg, String label) {
+    try {
+      Map<String, String> launchers = new HashMap<>();
+      for (ResolveInfo ri : getPackageManager().queryIntentActivities(
+          new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0))
+        launchers.putIfAbsent(ri.activityInfo.packageName, ri.activityInfo.name);
+      Pack pack = new Pack(this, packPkg);
+      Map<String, Backup.Entry> icons = new TreeMap<>();
+      for (Map.Entry<String, Set<String>> e : pack.matches(launchers).entrySet())
+        for (String name : e.getValue()) {
+          try {
+            Bitmap b = pack.bitmap(name);
+            if (b == null) continue;  // listed but not in the pack
+            icons.put(e.getKey(), entry(b, PACK_PX));
+            break;
+          } catch (Throwable t) {  // one bad icon must not cost the others
+            Log.e("Q25IconChanger", "pack icon " + name, t);
+          }
+        }
+      runOnUiThread(() -> {
+        if (current != null && !current.isFinishing()) current.askPack(label, icons, launchers.size());
+      });
+    } catch (Throwable e) {  // also out of memory
+      Log.e("Q25IconChanger", "icon pack", e);
+      toast(getString(R.string.pack_failed, e.getMessage()));
+    }
+  }
+
+  private void askPack(String label, Map<String, Backup.Entry> icons, int apps) {
+    if (index == null) return;
+    if (icons.isEmpty()) { toast(getString(R.string.pack_none, label)); return; }
+    Set<String> custom = new TreeSet<>(icons.keySet());
+    custom.retainAll(index.getAll().keySet());
+    String message = getString(R.string.pack_ask, icons.size(), apps);
+    if (!custom.isEmpty()) message += "\n\n" + getString(R.string.pack_ask_custom, custom.size());
+    message += "\n\n" + getString(R.string.pack_ask_type, APPLY_WORD);
+    AlertDialog.Builder b = new AlertDialog.Builder(this)
+        .setPositiveButton(custom.isEmpty() ? R.string.pack_apply : R.string.pack_replace, (d, w) ->
+            applyAll(icons, false, getString(R.string.pack_done, icons.size())));
+    if (!custom.isEmpty() && custom.size() < icons.size())
+      b.setNeutralButton(R.string.pack_keep, (d, w) -> worker.execute(() -> applyUnchanged(icons)));
+    askTyped(b, label, message, APPLY_WORD);
+  }
+
+  /** Only for apps without a custom icon. On the worker, where no choice can be saved in between. */
+  private void applyUnchanged(Map<String, Backup.Entry> icons) {
+    Map<String, Backup.Entry> unchanged = new TreeMap<>(icons);
+    unchanged.keySet().removeAll(index.getAll().keySet());
+    // Number 0: an image chosen earlier that is still loading is a custom icon too, so it may replace the pack's.
+    apply(unchanged, false, getString(R.string.pack_done, unchanged.size()), 0);
+  }
+
   private void askReset() {
+    askTyped(new AlertDialog.Builder(this).setPositiveButton(R.string.reset_confirm, (d, w) ->
+        applyAll(new TreeMap<>(), true, getString(R.string.reset_done))),
+        getString(R.string.reset_all), getString(R.string.reset_ask, index.getAll().size(), RESET_WORD), RESET_WORD);
+  }
+
+  /** Adds Cancel. The other buttons stay disabled until the word is typed exactly. */
+  private void askTyped(AlertDialog.Builder builder, String heading, String text, String expected) {
     EditText word = new EditText(this);
-    word.setHint(RESET_WORD);
+    word.setHint(expected);
     word.setSingleLine();
     // Makes keyboards type plain letters: a Chinese one would otherwise hold them back to compose a word.
     word.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
         | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
     word.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_FORCE_ASCII | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
     TextView title = new TextView(this, null, 0, android.R.style.TextAppearance_DeviceDefault_DialogWindowTitle);
-    title.setText(R.string.reset_all);
+    title.setText(heading);
     TextView message = new TextView(this, null, 0, android.R.style.TextAppearance_DeviceDefault_Small);
-    message.setText(getString(R.string.reset_ask, index.getAll().size(), RESET_WORD));
+    message.setText(text);
     LinearLayout box = new LinearLayout(this);
     box.setOrientation(LinearLayout.VERTICAL);
     box.setPadding(dp(24), dp(16), dp(24), 0);
@@ -270,17 +345,19 @@ public final class IconsActivity extends Activity {
     // One scrolling part: above an on-screen keyboard only the word and the buttons fit on this short screen.
     ScrollView scroll = new ScrollView(this);
     scroll.addView(box);
-    AlertDialog d = new AlertDialog.Builder(this).setView(scroll)
-        .setPositiveButton(R.string.reset_confirm, (x, w) ->
-            applyAll(new TreeMap<>(), true, getString(R.string.reset_done)))
-        .setNegativeButton(android.R.string.cancel, null).show();
+    AlertDialog d = builder.setView(scroll).setNegativeButton(android.R.string.cancel, null).show();
     d.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-    Button ok = d.getButton(AlertDialog.BUTTON_POSITIVE);
+    Button ok = d.getButton(AlertDialog.BUTTON_POSITIVE), other = d.getButton(AlertDialog.BUTTON_NEUTRAL);
     ok.setEnabled(false);
+    other.setEnabled(false);
     word.addTextChangedListener(new TextWatcher() {
       @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
       @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
-      @Override public void afterTextChanged(Editable s) { ok.setEnabled(RESET_WORD.contentEquals(s)); }
+      @Override public void afterTextChanged(Editable s) {
+        boolean typed = expected.contentEquals(s);
+        ok.setEnabled(typed);
+        other.setEnabled(typed);
+      }
     });
     word.requestFocus();
   }
@@ -367,7 +444,7 @@ public final class IconsActivity extends Activity {
     changed.addAll(removed);
     boolean ok = store(icons, removed);
     if (ok && replace) savedForAll = n;
-    else if (ok) for (String pkg : icons.keySet()) saved.put(pkg, n);
+    else if (ok) for (String pkg : icons.keySet()) saved.merge(pkg, n, Math::max);
     notifyHooks(changed.toArray(new String[0]));
     load();
     toast(ok ? done : getString(R.string.save_failed));
@@ -426,12 +503,9 @@ public final class IconsActivity extends Activity {
     long n = number.incrementAndGet();
     files.execute(() -> {
       try {
-        Bitmap b = square(request == PACK
+        Backup.Entry icon = entry(request == PACK
             ? new Pack(this, data.getStringExtra(PackActivity.EXTRA_PACK)).bitmap(data.getStringExtra(PackActivity.EXTRA_NAME))
-            : decode(data.getData()));
-        ByteArrayOutputStream png = new ByteArrayOutputStream();
-        b.compress(Bitmap.CompressFormat.PNG, 100, png);
-        Backup.Entry icon = new Backup.Entry(opaque(b) ? Icon.MASK : Icon.PLAIN, png.toByteArray());
+            : decode(data.getData()), MAX_PX);
         worker.execute(() -> {
           if (saved.getOrDefault(pkg, 0L) > n || savedForAll > n) return;
           if (store(Map.of(pkg, icon), Set.of())) saved.put(pkg, n); else toast(getString(R.string.save_failed));
@@ -444,6 +518,13 @@ public final class IconsActivity extends Activity {
     });
   }
 
+  private static Backup.Entry entry(Bitmap image, int maxPx) throws IOException {
+    Bitmap b = square(image, maxPx);
+    ByteArrayOutputStream png = new ByteArrayOutputStream();
+    b.compress(Bitmap.CompressFormat.PNG, 100, png);
+    return new Backup.Entry(opaque(b) ? Icon.MASK : Icon.PLAIN, png.toByteArray());
+  }
+
   private Bitmap decode(Uri uri) throws java.io.IOException {
     return ImageDecoder.decodeBitmap(ImageDecoder.createSource(getContentResolver(), uri), (d, info, s) -> {
       d.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
@@ -452,10 +533,10 @@ public final class IconsActivity extends Activity {
     });
   }
 
-  /** Centred on a transparent square, so it is never stretched, and at most MAX_PX. The source is left unchanged. */
-  private static Bitmap square(Bitmap b) throws java.io.IOException {
+  /** Centred on a transparent square, so it is never stretched, and at most maxPx. The source is left unchanged. */
+  private static Bitmap square(Bitmap b, int maxPx) throws java.io.IOException {
     if (b == null) throw new java.io.IOException("no image");
-    int w = b.getWidth(), h = b.getHeight(), n = Math.min(MAX_PX, Math.max(w, h));
+    int w = b.getWidth(), h = b.getHeight(), n = Math.min(maxPx, Math.max(w, h));
     float k = (float) n / Math.max(w, h), x = (n - w * k) / 2, y = (n - h * k) / 2;
     Bitmap out = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888);
     new Canvas(out).drawBitmap(b, null, new RectF(x, y, x + w * k, y + h * k), new Paint(Paint.FILTER_BITMAP_FLAG));

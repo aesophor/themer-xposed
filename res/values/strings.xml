@@ -41,4 +41,16 @@
     <string name="font_importing">Importing…</string>
     <string name="font_restart">Restart the phone to apply</string>
     <string name="font_failed">The font is not in use. If the phone had trouble starting or the home screen kept crashing, this font may be the cause: choose another one, or tap it again to retry. Otherwise tick System Framework for this app in Vector, then restart the phone.</string>
+    <string name="apply_pack">Apply icon pack</string>
+    <string name="no_packs">No icon pack is installed</string>
+    <string name="pack_reading">Reading icon pack…</string>
+    <string name="pack_none">%s has no icons for your apps</string>
+    <string name="pack_failed">Could not read this icon pack: %s</string>
+    <string name="pack_ask">The pack has icons for %1$d of your %2$d apps. The others stay as they are.</string>
+    <string name="pack_ask_custom">%1$d of them already have a custom icon. Replacing those cannot be undone; export them first if you may want them back.</string>
+    <string name="pack_ask_type">Type %1$s to confirm.</string>
+    <string name="pack_apply">Apply</string>
+    <string name="pack_replace">Replace</string>
+    <string name="pack_keep">Keep custom</string>
+    <string name="pack_done">Changed %d icons</string>
 </resources>

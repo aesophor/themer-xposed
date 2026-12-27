@@ -58,6 +58,7 @@ public final class Hook implements IXposedHookZygoteInit, IXposedHookLoadPackage
       if (FontHook.install(lp.classLoader, modulePath)) return;  // system_server: only the font is changed there
       Icons.adaptive = !lp.packageName.equals("ginlemon.flowerfree");
     }
+    try { Icons.findFolder(); } catch (Throwable t) { log("folder: " + t); }  // the hooks work without it
     try {
       Class<?> impl = Class.forName("android.content.res.ResourcesImpl");
       Method getAssets = impl.getMethod("getAssets");

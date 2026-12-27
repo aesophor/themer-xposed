@@ -10,7 +10,7 @@ Requires Android 14 and an LSPosed-based framework, such as Vector.
 ## Usage
 
 1. Install the APK, enable the module with its suggested scope, and reboot.
-2. Open Themer. For icons, tap an app and choose one. For the font, choose one and restart the phone.
+2. Open Themer. For icons, tap an app and choose one, or use **Apply icon pack** in the menu to change all apps the pack covers at once. For the font, choose one and restart the phone.
 
 Updating from 1.0.0: also tick **System Framework** in the module's scope, or the font won't change.
 

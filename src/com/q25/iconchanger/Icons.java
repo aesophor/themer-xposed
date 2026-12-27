@@ -34,6 +34,12 @@ final class Icons {
   /** Off for Smart Launcher: it has its own setting for non-adaptive icons, and takes adaptive ones apart. */
   static boolean adaptive = true;
 
+  /**
+   * Where the preferences are. Vector finds this through the module's APK, whose path changes with every update of this
+   * app, so a process that keeps running after one could no longer find it. The folder itself stays the same.
+   */
+  private static File folder;
+
   private static Map<String, String> index;  // null until first read
   private static final Map<String, Icon> icons = new HashMap<>();
   private static final Map<String, Target> targets = new HashMap<>();
@@ -41,6 +47,17 @@ final class Icons {
   private static final Map<Object, Target> owners = Collections.synchronizedMap(new WeakHashMap<>());
   private static Method getApkAssets, getAssetPath;
   private static Set<String> systemPaths;
+
+  /** Called when the process starts, while the APK it was given is still there. */
+  static synchronized void findFolder() {
+    File f = new XSharedPreferences(Icon.PKG, Icon.INDEX).getFile().getParentFile();
+    // If the APK can't be read, Vector gives this app's private folder, which no other process can read: ask again later.
+    if (f != null && !f.getPath().startsWith("/data/data/")) folder = f;
+  }
+
+  private static XSharedPreferences prefs(String name) {
+    return folder == null ? new XSharedPreferences(Icon.PKG, name) : new XSharedPreferences(new File(folder, name + ".xml"));
+  }
 
   static synchronized void reload() {
     index = null;
@@ -137,7 +154,7 @@ final class Icons {
   private static Map<String, String> index() {
     if (index == null) {
       Map<String, String> m = new HashMap<>();
-      for (Map.Entry<String, ?> e : new XSharedPreferences(Icon.PKG, Icon.INDEX).getAll().entrySet())
+      for (Map.Entry<String, ?> e : prefs(Icon.INDEX).getAll().entrySet())
         m.put(e.getKey(), String.valueOf(e.getValue()));
       index = m;
       Hook.log("custom icons: " + m.size());
@@ -148,7 +165,7 @@ final class Icons {
   private static Icon icon(String pkg) {
     Icon known = icons.get(pkg);
     if (!icons.containsKey(pkg) || known != null && known.bitmap.isRecycled()) {  // the app showing it may recycle it
-      String png = new XSharedPreferences(Icon.PKG, Icon.file(pkg)).getString(Icon.KEY_PNG, null);
+      String png = prefs(Icon.file(pkg)).getString(Icon.KEY_PNG, null);
       Icon i = png == null ? null : Icon.decode(png, index().get(pkg));
       if (i == null) Hook.log("no image for " + pkg);
       icons.put(pkg, i);
